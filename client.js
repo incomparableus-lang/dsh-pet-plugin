@@ -168,10 +168,10 @@ window.__ModuleLoader__.load({
           if (!this.running && (Date.now() - this.activityAt >= SLEEP_MS || hidden)) this.setKind('sleep');
         }, SLEEP_MS);
       }
-      applySession(running, error) {
+      applySession(running, error, tooling) {
         this.running = running === true;
         if (error) { this.wasRunning = false; this.setKind('error'); return; }
-        if (this.running) { this.wasRunning = true; this.setKind('thinking'); return; }
+        if (this.running) { this.wasRunning = true; this.setKind(tooling === true ? 'tool' : 'thinking'); return; }
         if (this.wasRunning) {
           this.wasRunning = false;
           this.setKind('done');
@@ -220,6 +220,7 @@ window.__ModuleLoader__.load({
           const byId = snap && snap.byId;
           if (!byId) return;
           let running = false;
+          let tooling = false;
           let error = null;
           for (const id of Object.keys(byId)) {
             const s = byId[id];
@@ -227,9 +228,12 @@ window.__ModuleLoader__.load({
             if (s.running === true || s.running === 'running') running = true;
             if (s.promptError) error = error || s.promptError;
             const turn = s.turn;
-            if (turn && (turn.phase === 'running' || turn.phase === 'tool' || turn.phase === 'executing')) running = true;
+            if (turn) {
+              if (turn.phase === 'running' || turn.phase === 'executing') running = true;
+              if (turn.phase === 'tool') { running = true; tooling = true; }
+            }
           }
-          store.applySession(running, error);
+          store.applySession(running, error, tooling);
         } catch (e) { /* ignore */ }
       };
       try { lastUnsub = list.subscribe(read); } catch (e) { return () => {}; }
