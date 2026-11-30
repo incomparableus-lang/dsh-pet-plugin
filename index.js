@@ -101,7 +101,7 @@ function demoPage() {
 
 <div class="dsh-pet-stage">
   <div class="dsh-pet-card" id="dsh-pet-live-card">
-    <video id="dsh-pet-video" class="dsh-pet-media" muted loop playsinline autoplay></video>
+    <video id="dsh-pet-video" class="dsh-pet-media" muted playsinline autoplay></video>
     <div class="dsh-pet-state-label" id="dsh-pet-label"></div>
   </div>
 </div>
@@ -109,7 +109,7 @@ function demoPage() {
 <div class="dsh-pet-controls">
 ${STATES.map((s) => `<button type="button" data-state="${htmlAttr(s)}">${htmlAttr(DICT_RU[s] || s)}</button>`).join("")}
   <button type="button" id="dsh-pet-toggle">${htmlAttr(DICT_RU.hintAuto)}</button>
-  <button type="button" id="dsh-pet-timer" disabled></button>
+  <button type="button" id="dsh-pet-next" disabled></button>
 </div>
 
 <p class="dsh-pet-section-title">${htmlAttr(DICT_RU.all)}</p>
@@ -117,22 +117,19 @@ ${STATES.map((s) => `<button type="button" data-state="${htmlAttr(s)}">${htmlAtt
 ${STATES.map(gridCard).join("\n")}
 </section>
 
-<p class="dsh-pet-note">Порядок и смысл состояний — как у настоящего плагина: активность переводит карточку в «ждёт вас» (через 8 с бездействия — «бездействует», через 10 минут — «спит»), запущенная беседа — «думает» / «выполняет инструмент», окончание — «готово» на 3 с, сбой — «что-то пошло не так». На этой странице состояния просто идут по кругу, чтобы каждое было видно.</p>
+<p class="dsh-pet-note">Порядок и смысл состояний — как у настоящего плагина: активность переводит карточку в «ждёт вас» (через 8 с бездействия — «бездействует», через 10 минут — «спит»), запущенная беседа — «думает» / «выполняет инструмент», окончание — «готово» на 3 с, сбой — «что-то пошло не так». Здесь каждое состояние играет свой ролик ровно один раз, и переход к следующему случается только когда текущая анимация дошла до конца; кнопки переключают состояние сразу (новый ролик тоже доигрывается до конца), автопоказ можно поставить на паузу.</p>
 
 <script>
 (function () {
   var ORDER = ${JSON.stringify(STATES)};
-  var TIMES = { idle: 4000, waiting: 3000, thinking: 3000, tool: 3500, done: 2000, error: 2000, sleep: 4000 };
   var LABELS = ${JSON.stringify(DICT_RU)};
   var video = document.getElementById("dsh-pet-video");
   var label = document.getElementById("dsh-pet-label");
   var toggleBtn = document.getElementById("dsh-pet-toggle");
-  var timerBtn = document.getElementById("dsh-pet-timer");
+  var nextBtn = document.getElementById("dsh-pet-next");
   var current = "idle";
   var running = true;
-  var left = TIMES.idle;
-  var tick = null;
-  function setState(next, byTimer) {
+  function setState(next) {
     current = next;
     var src = "/pet-assets/loop_" + next + ".mp4";
     if (video.getAttribute("src") !== src) { video.setAttribute("src", src); video.load(); }
@@ -140,25 +137,26 @@ ${STATES.map(gridCard).join("\n")}
     label.textContent = LABELS[next] || next;
     var buttons = document.querySelectorAll(".dsh-pet-controls button[data-state]");
     buttons.forEach(function (b) { b.classList.toggle("active", b.getAttribute("data-state") === next); });
-    if (!byTimer) left = TIMES[next] || 3000;
+    var idx = ORDER.indexOf(next);
+    nextBtn.textContent = "далее: " + (LABELS[ORDER[(idx + 1) % ORDER.length]] || ORDER[(idx + 1) % ORDER.length]);
   }
-  function step() {
+  function advance() {
     if (!running) return;
-    left -= 500;
-    if (left <= 0) { var idx = ORDER.indexOf(current); setState(ORDER[(idx + 1) % ORDER.length], true); }
-    timerBtn.textContent = LABELS.next + " " + Math.max(0, Math.ceil(left / 1000)) + " с";
+    var idx = ORDER.indexOf(current);
+    setState(ORDER[(idx + 1) % ORDER.length]);
   }
+  video.addEventListener("ended", advance);
   document.querySelectorAll(".dsh-pet-controls button[data-state]").forEach(function (b) {
-    b.addEventListener("click", function () { setState(b.getAttribute("data-state"), false); });
+    b.addEventListener("click", function () { setState(b.getAttribute("data-state")); });
   });
   toggleBtn.addEventListener("click", function () {
     running = !running;
     toggleBtn.textContent = running ? LABELS.hintPause : LABELS.hintAuto;
-    if (running) left = TIMES[current] || 3000;
+    if (running) video.play().catch(function () {});
+    else video.pause();
   });
   video.addEventListener("error", function () { label.textContent = LABELS.unavailable; });
-  setState("idle", false);
-  tick = setInterval(step, 500);
+  setState("idle");
 })();
 <\/script>
 </body>
