@@ -1,0 +1,4 @@
+- insert:
+    - id: pet
+      name: '@local/pet'
+      config: {}
