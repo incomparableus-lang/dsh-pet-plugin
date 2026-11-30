@@ -39,13 +39,25 @@ window.__ModuleLoader__.load({
     const DONE_MS = 3000;
     const CARD = 264;
     const POS_KEY = 'dsh.pet.pos';
+    // Route the Host half of this plugin registers on the app origin to serve the
+    // package's own video files, wherever the package happens to be installed.
+    const ASSET_ROUTE = 'pet-assets/';
+    // Built-in DSH plugin-asset route (`/plugins/@local/pet/assets/...`); only
+    // image media types are served there in this DSH version, kept for forward
+    // compatibility.
+    const PACKAGE_ASSET_ROUTE = 'plugins/@local/pet/assets/';
 
     const ASSET_DIR = 'assets/';
     const ASSET_NAMES = {
       idle: 'loop_idle.mp4', waiting: 'loop_waiting.mp4', thinking: 'loop_thinking.mp4',
       tool: 'loop_tool.mp4', done: 'loop_done.mp4', error: 'loop_error.mp4', sleep: 'loop_sleep.mp4',
     };
+    // Absolute Host directories whose files are reachable through the authenticated
+    // `/api/file?path=` route. The plugin install directory differs per machine, so
+    // every plausible location is probed; the first hit wins.
     const ABS_DIRS = [
+      'C:\\Users\\TVbox\\.dsh\\profiles\\desktop\\node_modules\\@local\\pet\\assets\\',
+      'C:\\Users\\TVbox\\Documents\\deepseek-harness\\default-workspace\\pet-plugin\\assets\\',
       'J:\\DSH\\pet-plugin\\assets\\',
       'C:\\Users\\aprio\\.dsh\\profiles\\desktop\\node_modules\\@local\\pet\\assets\\',
     ];
@@ -53,6 +65,15 @@ window.__ModuleLoader__.load({
     function assetCandidates(kind) {
       const file = ASSET_NAMES[kind] || ASSET_NAMES.idle;
       const out = [];
+      // 1. Route the Host half of this plugin registers on the app origin
+      //    (document-relative, so a deployment path prefix is preserved).
+      out.push(new URL(ASSET_ROUTE + file, location.href).href);
+      // 2. Built-in DSH plugin-asset route (works today for images; kept for
+      //    forward compatibility when video media types are served there).
+      out.push(new URL(PACKAGE_ASSET_ROUTE + file, location.href).href);
+      // 3. Relative bases: the module loader serves this bundle from the plugin
+      //    package; the browser can only reach sibling assets if the server
+      //    exposes the package directory (it does not, but probing is cheap).
       const bases = [];
       try {
         if (document.currentScript && document.currentScript.src) bases.push(new URL('.', document.currentScript.src));
@@ -63,9 +84,10 @@ window.__ModuleLoader__.load({
       for (const base of bases) {
         try { out.push(new URL(ASSET_DIR + file, base).href); } catch (e) { /* ignore */ }
       }
+      // 4. Authenticated absolute-file route for every known install location.
       if (typeof location !== 'undefined') {
         for (const dir of ABS_DIRS) {
-          try { out.push(new URL('/api/file?path=' + encodeURIComponent(dir.replace(/\\/g, '/') + file), location.origin).href); } catch (e) { /* ignore */ }
+          try { out.push(new URL('api/file?path=' + encodeURIComponent(dir.replace(/\\/g, '/') + file), location.href).href); } catch (e) { /* ignore */ }
         }
       }
       return out.length ? out : [''];
@@ -111,6 +133,7 @@ window.__ModuleLoader__.load({
         this.sleepTimer = null;
         this.activityAt = Date.now();
         this.disposed = false;
+        this.probeDone = false;
         this.bound = this.onActivity.bind(this);
         if (typeof window !== 'undefined') {
           window.addEventListener('keydown', this.bound, { passive: true });
@@ -123,6 +146,7 @@ window.__ModuleLoader__.load({
       subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
       notify() { this.tick += 1; for (const l of this.listeners) try { l(); } catch (e) { /* ignore */ } }
       setKind(next) { if (next === this.kind) return; this.kind = next; this.notify(); }
+      setProbeDone() { if (this.probeDone) return; this.probeDone = true; this.notify(); }
       onActivity() {
         this.activityAt = Date.now();
         if (this.kind !== 'thinking' && this.kind !== 'tool' && this.kind !== 'done' && this.kind !== 'error') this.setKind('waiting');
@@ -274,7 +298,10 @@ window.__ModuleLoader__.load({
           .catch(() => false);
         const attempt = (i, warnOnEmpty) => {
           if (cancelled || i >= candidates.length) {
-            if (!cancelled && warnOnEmpty) console.warn('[pet] no usable video base for ' + kind + ':', candidates);
+            if (!cancelled) {
+              if (warnOnEmpty) console.warn('[pet] no usable video base for ' + kind + ':', candidates);
+              store.setProbeDone();
+            }
             if (!cancelled) scheduleRetry();
             return;
           }
@@ -286,7 +313,10 @@ window.__ModuleLoader__.load({
         const candidates = assetCandidates(kind);
         const probeNow = Date.now();
         if (probeNow - lastProbeRef.current < 8000) {
-          if (!cancelled) scheduleRetry();
+          if (!cancelled) {
+            store.setProbeDone();
+            scheduleRetry();
+          }
           return () => { cancelled = true; };
         }
         lastProbeRef.current = probeNow;
@@ -348,6 +378,19 @@ window.__ModuleLoader__.load({
         }
       }, [src]);
       const posStyle = pos ? { left: Math.round(pos.left) + 'px', bottom: Math.round(pos.bottom) + 'px' } : { visibility: 'hidden' };
+      const unavail = src === '' && store.probeDone
+        ? h('div', { className: 'dsh-pet-unavail', title: label('video.unavailable') }, label('video.unavailable'))
+        : null;
+      const videoEl = h('video', {
+        ref: videoRef,
+        className: 'dsh-pet-media',
+        muted: true,
+        playsInline: true,
+        loop: snap.kind !== 'done',
+        autoPlay: true,
+        preload: 'auto',
+        onError: () => { store.invalidateKind(snap.kind); store.nextAttempt(); },
+      });
       return h('div', { className: 'dsh-pet-wrap' },
         styleTag,
         h('div', {
@@ -358,16 +401,8 @@ window.__ModuleLoader__.load({
           style: posStyle,
           onPointerDown: startDrag,
         },
-          h('video', {
-            ref: videoRef,
-            className: 'dsh-pet-media',
-            muted: true,
-            playsInline: true,
-            loop: snap.kind !== 'done',
-            autoPlay: true,
-            preload: 'auto',
-            onError: () => { store.invalidateKind(snap.kind); store.nextAttempt(); },
-          })));
+          videoEl,
+          unavail));
     }
 
     return {

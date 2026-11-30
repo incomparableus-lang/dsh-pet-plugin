@@ -6,6 +6,7 @@
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./assets/*": "./assets/*",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
